@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        compiler: [g++, clang++]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (warnings as errors, sanitizers on)
+        run: cmake -S . -B build -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DENABLE_SANITIZERS=ON
+      - name: Build
+        run: cmake --build build -j
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+      - name: End-to-end UDP test
+        run: |
+          ./build/telematics-gateway 5600 > out.jsonl 2> err.log &
+          GW=$!
+          sleep 0.5
+          ./build/telematics-sim 127.0.0.1 5600 30 10
+          sleep 0.5
+          kill -TERM $GW && wait $GW || true
+          cat err.log
+          test "$(wc -l < out.jsonl)" -eq 27
+          grep -q "dropped=2" err.log
+
+  static-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cppcheck
+      - run: cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 -I include src tools
